@@ -70,6 +70,29 @@ const algebraicNotation = (from, to, piece, captured, isCheck, isCheckmate, prom
   const fromSquare = files[from.col] + (8 - from.row);
   const toSquare = files[to.col] + (8 - to.row);
   
+  // Check for castling moves
+  if (piece.type === 'king' && Math.abs(to.col - from.col) === 2) {
+    let notation = '';
+    
+    // Kingside castling (king moves to g-file)
+    if (to.col === 6) {
+      notation = 'O-O';
+    }
+    // Queenside castling (king moves to c-file)  
+    else if (to.col === 2) {
+      notation = 'O-O-O';
+    }
+    
+    // Add check/checkmate indicator for castling
+    if (isCheckmate) {
+      notation += '#';
+    } else if (isCheck) {
+      notation += '+';
+    }
+    
+    return notation;
+  }
+  
   let notation = '';
   
   // Piece symbol (empty for pawn)

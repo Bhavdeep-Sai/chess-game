@@ -67,7 +67,7 @@ export const getPossibleMoves = (board, row, col, piece) => {
 };
 
 // Get possible moves with capture information
-export const getPossibleMovesWithTypes = (board, row, col, piece) => {
+export const getPossibleMovesWithTypes = (board, row, col, piece, castlingRights = null) => {
   const moves = [];
   const { type, color } = piece;
   
@@ -88,7 +88,7 @@ export const getPossibleMovesWithTypes = (board, row, col, piece) => {
       moves.push(...getQueenMovesWithTypes(board, row, col, color));
       break;
     case PIECES.KING:
-      moves.push(...getKingMovesWithTypes(board, row, col, color));
+      moves.push(...getKingMovesWithTypes(board, row, col, color, castlingRights));
       break;
     default:
       break;
@@ -113,8 +113,8 @@ export const getLegalMoves = (board, row, col, piece) => {
 };
 
 // Get legal moves with capture information that don't leave the king in check
-export const getLegalMovesWithTypes = (board, row, col, piece) => {
-  const allMoves = getPossibleMovesWithTypes(board, row, col, piece);
+export const getLegalMovesWithTypes = (board, row, col, piece, castlingRights = null) => {
+  const allMoves = getPossibleMovesWithTypes(board, row, col, piece, castlingRights);
   const legalMoves = [];
   
   for (const move of allMoves) {
@@ -160,14 +160,16 @@ const getPawnMovesWithTypes = (board, row, col, color) => {
   const moves = [];
   const direction = color === COLORS.WHITE ? -1 : 1;
   const startRow = color === COLORS.WHITE ? 6 : 1;
+  const promotionRow = color === COLORS.WHITE ? 0 : 7;
   
   // Move forward one square
   if (isValidPosition(row + direction, col) && !board[row + direction][col]) {
-    moves.push({ row: row + direction, col, isCapture: false });
+    const isPromotion = (row + direction) === promotionRow;
+    moves.push({ row: row + direction, col, isCapture: false, isPromotion });
     
     // Move forward two squares from starting position
     if (row === startRow && !board[row + 2 * direction][col]) {
-      moves.push({ row: row + 2 * direction, col, isCapture: false });
+      moves.push({ row: row + 2 * direction, col, isCapture: false, isPromotion: false });
     }
   }
   
@@ -177,7 +179,8 @@ const getPawnMovesWithTypes = (board, row, col, color) => {
     if (isValidPosition(row + direction, newCol)) {
       const targetPiece = board[row + direction][newCol];
       if (targetPiece && targetPiece.color !== color) {
-        moves.push({ row: row + direction, col: newCol, isCapture: true });
+        const isPromotion = (row + direction) === promotionRow;
+        moves.push({ row: row + direction, col: newCol, isCapture: true, isPromotion });
       }
     }
   });
@@ -372,7 +375,7 @@ const getKingMoves = (board, row, col, color) => {
   return moves;
 };
 
-const getKingMovesWithTypes = (board, row, col, color) => {
+const getKingMovesWithTypes = (board, row, col, color, castlingRights = null) => {
   const moves = [];
   const directions = [
     [-1, -1], [-1, 0], [-1, 1],
@@ -393,6 +396,109 @@ const getKingMovesWithTypes = (board, row, col, color) => {
       }
     }
   });
+  
+  // Add castling moves if castling rights are available
+  if (castlingRights) {
+    moves.push(...getCastlingMoves(board, row, col, color, castlingRights));
+  }
+  
+  return moves;
+};
+
+// Check if castling is possible
+const canCastle = (board, color, side, castlingRights) => {
+  // Check if castling rights exist
+  if (!castlingRights || !castlingRights[color] || !castlingRights[color][side]) {
+    return false;
+  }
+
+  const row = color === COLORS.WHITE ? 7 : 0;
+  const king = board[row][4];
+  
+  // Check if king is in the correct position
+  if (!king || king.type !== PIECES.KING || king.color !== color) {
+    return false;
+  }
+
+  // Check if king is in check
+  if (isInCheck(board, color)) {
+    return false;
+  }
+
+  if (side === 'kingside') {
+    // Check rook position
+    const rook = board[row][7];
+    if (!rook || rook.type !== PIECES.ROOK || rook.color !== color) {
+      return false;
+    }
+
+    // Check squares between king and rook are empty
+    if (board[row][5] || board[row][6]) {
+      return false;
+    }
+
+    // Check that king doesn't pass through or end up in check
+    const tempBoard1 = board.map(r => [...r]);
+    tempBoard1[row][5] = tempBoard1[row][4];
+    tempBoard1[row][4] = null;
+    if (isInCheck(tempBoard1, color)) {
+      return false;
+    }
+
+    const tempBoard2 = board.map(r => [...r]);
+    tempBoard2[row][6] = tempBoard2[row][4];
+    tempBoard2[row][4] = null;
+    if (isInCheck(tempBoard2, color)) {
+      return false;
+    }
+  } else if (side === 'queenside') {
+    // Check rook position
+    const rook = board[row][0];
+    if (!rook || rook.type !== PIECES.ROOK || rook.color !== color) {
+      return false;
+    }
+
+    // Check squares between king and rook are empty
+    if (board[row][1] || board[row][2] || board[row][3]) {
+      return false;
+    }
+
+    // Check that king doesn't pass through or end up in check
+    const tempBoard1 = board.map(r => [...r]);
+    tempBoard1[row][3] = tempBoard1[row][4];
+    tempBoard1[row][4] = null;
+    if (isInCheck(tempBoard1, color)) {
+      return false;
+    }
+
+    const tempBoard2 = board.map(r => [...r]);
+    tempBoard2[row][2] = tempBoard2[row][4];
+    tempBoard2[row][4] = null;
+    if (isInCheck(tempBoard2, color)) {
+      return false;
+    }
+  }
+
+  return true;
+};
+
+// Get castling moves for the king
+const getCastlingMoves = (board, row, col, color, castlingRights) => {
+  const moves = [];
+  
+  if (row !== (color === COLORS.WHITE ? 7 : 0) || col !== 4) {
+    return moves; // King not in starting position
+  }
+  
+  // Kingside castling
+  if (canCastle(board, color, 'kingside', castlingRights)) {
+    moves.push({ row, col: 6, isCapture: false, isCastling: true, castlingSide: 'kingside' });
+  }
+  
+  // Queenside castling
+  if (canCastle(board, color, 'queenside', castlingRights)) {
+    moves.push({ row, col: 2, isCapture: false, isCastling: true, castlingSide: 'queenside' });
+  }
   
   return moves;
 };
@@ -484,11 +590,20 @@ export const getPieceSymbol = (piece) => {
   const symbols = {
     [PIECES.KING]: piece.color === COLORS.WHITE ? '♔' : '♚',
     [PIECES.QUEEN]: piece.color === COLORS.WHITE ? '♕' : '♛',
-    [PIECES.ROOK]: piece.color === COLORS.WHITE ? '♖' : '♜',
-    [PIECES.BISHOP]: piece.color === COLORS.WHITE ? '♗' : '♝',
-    [PIECES.KNIGHT]: piece.color === COLORS.WHITE ? '♘' : '♞',
-    [PIECES.PAWN]: piece.color === COLORS.WHITE ? '♙' : '♟',
+    [PIECES.ROOK]: piece.color === COLORS.WHITE ? '♖' : '♖',
+    [PIECES.BISHOP]: piece.color === COLORS.WHITE ? '♗' : '♗',
+    [PIECES.KNIGHT]: piece.color === COLORS.WHITE ? '♘' : '♘',
+    [PIECES.PAWN]: piece.color === COLORS.WHITE ? '♙' : '♙',
   };
   
   return symbols[piece.type] || '';
+};
+
+// Check if a move requires pawn promotion
+export const requiresPromotion = (board, fromRow, fromCol, toRow) => {
+  const piece = board[fromRow][fromCol];
+  if (!piece || piece.type !== PIECES.PAWN) return false;
+  
+  return (piece.color === COLORS.WHITE && toRow === 0) ||
+         (piece.color === COLORS.BLACK && toRow === 7);
 };

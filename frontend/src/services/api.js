@@ -29,9 +29,10 @@ api.interceptors.response.use(
   (response) => response,
   (error) => {
     if (error.response?.status === 401) {
+      // Clear auth data but don't navigate - let the app handle it
       localStorage.removeItem('token');
       localStorage.removeItem('user');
-      window.location.href = '/login';
+      // The AuthContext will handle the state change and app will navigate accordingly
     }
     return Promise.reject(error);
   }
@@ -75,11 +76,23 @@ export const setAuthToken = (token) => {
 export const getStoredToken = () => localStorage.getItem('token');
 export const getStoredUser = () => {
   const user = localStorage.getItem('user');
-  return user ? JSON.parse(user) : null;
+  if (!user || user === 'undefined' || user === 'null') {
+    return null;
+  }
+  try {
+    return JSON.parse(user);
+  } catch {
+    localStorage.removeItem('user');
+    return null;
+  }
 };
 
 export const setStoredUser = (user) => {
-  localStorage.setItem('user', JSON.stringify(user));
+  if (user && typeof user === 'object') {
+    localStorage.setItem('user', JSON.stringify(user));
+  } else {
+    localStorage.removeItem('user');
+  }
 };
 
 export const clearAuth = () => {

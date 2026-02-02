@@ -8,18 +8,19 @@ const { generateRoomId } = require('../utils/helpers');
 // Get active games (lobby)
 router.get('/lobby', optionalAuth, async (req, res) => {
   try {
+    // Show all waiting games (public and private)
     const games = await Game.find({
       gameStatus: 'waiting'
-      // Removed the private filter to show all waiting games
     })
-    .populate('players.white.userId', 'username stats.rating')
-    .populate('players.black.userId', 'username stats.rating')
-    .populate('createdBy', 'username')
-    .sort({ createdAt: -1 })
-    .limit(20);
+      .populate('players.white.userId', 'username stats.rating')
+      .populate('players.black.userId', 'username stats.rating')
+      .populate('createdBy', 'username')
+      .sort({ createdAt: -1 })
+      .limit(20);
 
     const gameList = games.map(game => ({
       roomId: game.roomId,
+      name: game.name || null,
       players: {
         white: game.players.white.userId ? {
           username: game.players.white.userId.username,
@@ -40,12 +41,12 @@ router.get('/lobby', optionalAuth, async (req, res) => {
       },
       timeControl: game.timeControl,
       settings: {
-        allowSpectators: game.settings.allowSpectators,
         hasPassword: !!game.settings.password,
         isPrivate: game.settings.isPrivate
       },
-      spectatorCount: game.spectators.length,
+      isPrivate: game.settings.isPrivate,
       createdBy: game.createdBy?.username,
+      creator: game.createdBy?.username || game.players.white.username || 'Unknown',
       createdAt: game.createdAt,
       status: game.gameStatus
     }));
@@ -60,8 +61,8 @@ router.get('/lobby', optionalAuth, async (req, res) => {
 // Create new game room
 router.post('/create', optionalAuth, async (req, res) => {
   try {
-    const { timeControl, settings, isGuest, guestUsername } = req.body;
-    
+    const { name, timeControl, settings, isGuest, guestUsername, guestId } = req.body;
+
     let roomId;
     let attempts = 0;
     do {
@@ -77,6 +78,7 @@ router.post('/create', optionalAuth, async (req, res) => {
 
     const gameData = {
       roomId,
+      name: name || null,
       timeControl: {
         initialTime: timeControl?.initialTime || 600000, // 10 minutes default
         increment: timeControl?.increment || 0,
@@ -85,8 +87,7 @@ router.post('/create', optionalAuth, async (req, res) => {
       },
       settings: {
         isPrivate: settings?.isPrivate || false,
-        password: settings?.password || null,
-        allowSpectators: settings?.allowSpectators !== false,
+        password: (settings?.password && settings.password.trim()) ? settings.password.trim() : null,
         autoStart: settings?.autoStart || false
       }
     };
@@ -107,14 +108,14 @@ router.post('/create', optionalAuth, async (req, res) => {
       };
       gameData.createdBy = req.user._id;
     } else if (isGuest && guestUsername) {
-      // Guest user
-      const guestId = require('../utils/helpers').generateGuestId();
+      // Guest user - use provided guestId or generate new one
+      const finalGuestId = guestId || require('../utils/helpers').generateGuestId();
       gameData.players = {
         white: {
           userId: null,
           username: guestUsername,
           isGuest: true,
-          guestId: guestId
+          guestId: finalGuestId
         },
         black: {
           userId: null,
@@ -144,68 +145,44 @@ router.post('/create', optionalAuth, async (req, res) => {
 router.post('/join/:roomId', optionalAuth, async (req, res) => {
   try {
     const { roomId } = req.params;
-    const { password, isGuest, guestUsername, spectate } = req.body;
+    const { password, isGuest, guestUsername, guestId, spectate } = req.body;
 
     const game = await Game.findOne({ roomId });
     if (!game) {
       return res.status(404).json({ error: 'Game room not found' });
     }
 
-    // Check password if required
-    if (game.settings.password && game.settings.password !== password) {
-      return res.status(401).json({ error: 'Incorrect room password' });
-    }
-
-    // Check if joining as spectator
-    if (spectate) {
-      if (!game.settings.allowSpectators) {
-        return res.status(403).json({ error: 'Spectating not allowed in this room' });
+    // Check password if required (only if password is set)
+    if (game.settings.password) {
+      if (!password || game.settings.password !== password) {
+        return res.status(401).json({ error: 'Incorrect room password' });
       }
-
-      const spectatorData = req.user ? {
-        userId: req.user._id,
-        username: req.user.username,
-        isGuest: false
-      } : {
-        username: guestUsername,
-        isGuest: true,
-        guestId: require('../utils/helpers').generateGuestId()
-      };
-
-      game.spectators.push(spectatorData);
-      await game.save();
-
-      return res.json({
-        message: 'Joined as spectator',
-        game: game.getGameState(),
-        playerColor: null
-      });
     }
 
     // Check if user is already in the game to prevent self-play (but allow rejoining)
     const currentUserId = req.user?._id;
-    
+
     // First check if they're already in the game (for rejoining)
     let isRejoining = false;
     if (currentUserId) {
       // Handle both populated and non-populated userId fields
-      const whiteUserId = game.players.white.userId?._id ? 
-        game.players.white.userId._id.toString() : 
+      const whiteUserId = game.players.white.userId?._id ?
+        game.players.white.userId._id.toString() :
         game.players.white.userId?.toString();
-      const blackUserId = game.players.black.userId?._id ? 
-        game.players.black.userId._id.toString() : 
+      const blackUserId = game.players.black.userId?._id ?
+        game.players.black.userId._id.toString() :
         game.players.black.userId?.toString();
-        
+
       isRejoining = (whiteUserId === currentUserId.toString()) || (blackUserId === currentUserId.toString());
     } else if (isGuest && guestUsername) {
       isRejoining = (game.players.white.isGuest && game.players.white.username === guestUsername) ||
-                   (game.players.black.isGuest && game.players.black.username === guestUsername);
+        (game.players.black.isGuest && game.players.black.username === guestUsername);
     }
 
     if (isRejoining) {
       // They're rejoining an existing game - this is allowed
       let playerColor = null;
-      
+
       if (currentUserId) {
         playerColor = game.getPlayerColor(currentUserId, null);
       } else if (isGuest && guestUsername) {
@@ -216,7 +193,7 @@ router.post('/join/:roomId', optionalAuth, async (req, res) => {
           playerColor = 'black';
         }
       }
-      
+
       return res.json({
         message: 'Rejoined game successfully',
         game: game.getGameState(),
@@ -229,18 +206,18 @@ router.post('/join/:roomId', optionalAuth, async (req, res) => {
     if (currentUserId) {
       // Check if authenticated user is already in one slot and trying to join the other
       // Handle both populated and non-populated userId fields
-      const whiteUserId = game.players.white.userId?._id ? 
-        game.players.white.userId._id.toString() : 
+      const whiteUserId = game.players.white.userId?._id ?
+        game.players.white.userId._id.toString() :
         game.players.white.userId?.toString();
-      const blackUserId = game.players.black.userId?._id ? 
-        game.players.black.userId._id.toString() : 
+      const blackUserId = game.players.black.userId?._id ?
+        game.players.black.userId._id.toString() :
         game.players.black.userId?.toString();
-        
+
       wouldBeSelfPlay = (whiteUserId === currentUserId.toString()) || (blackUserId === currentUserId.toString());
     } else if (isGuest && guestUsername) {
       // Check if guest user is already in one slot and trying to join the other
       wouldBeSelfPlay = (game.players.white.isGuest && game.players.white.username === guestUsername) ||
-                       (game.players.black.isGuest && game.players.black.username === guestUsername);
+        (game.players.black.isGuest && game.players.black.username === guestUsername);
     }
 
     if (wouldBeSelfPlay) {
@@ -250,7 +227,7 @@ router.post('/join/:roomId', optionalAuth, async (req, res) => {
     // Check if there's space for players (use all identification methods)
     const hasWhitePlayer = game.players.white.userId || game.players.white.guestId || game.players.white.username;
     const hasBlackPlayer = game.players.black.userId || game.players.black.guestId || game.players.black.username;
-    
+
     if (hasWhitePlayer) {
       if (hasBlackPlayer) {
         return res.status(400).json({ error: 'Game room is full' });
@@ -264,12 +241,12 @@ router.post('/join/:roomId', optionalAuth, async (req, res) => {
           isReady: false
         };
       } else if (isGuest && guestUsername) {
-        const guestId = require('../utils/helpers').generateGuestId();
+        const finalGuestId = guestId || require('../utils/helpers').generateGuestId();
         game.players.black = {
           userId: null,
           username: guestUsername,
           isGuest: true,
-          guestId: guestId,
+          guestId: finalGuestId,
           isReady: false
         };
       }
@@ -283,12 +260,12 @@ router.post('/join/:roomId', optionalAuth, async (req, res) => {
           isReady: false
         };
       } else if (isGuest && guestUsername) {
-        const guestId = require('../utils/helpers').generateGuestId();
+        const finalGuestId = guestId || require('../utils/helpers').generateGuestId();
         game.players.white = {
           userId: null,
           username: guestUsername,
           isGuest: true,
-          guestId: guestId,
+          guestId: finalGuestId,
           isReady: false
         };
       }
@@ -338,8 +315,8 @@ router.get('/:roomId', optionalAuth, async (req, res) => {
     res.json({
       game: game.getGameState(),
       playerColor,
-      canJoin: !game.players.white.userId && !game.players.white.guestId || 
-               !game.players.black.userId && !game.players.black.guestId
+      canJoin: !game.players.white.userId && !game.players.white.guestId ||
+        !game.players.black.userId && !game.players.black.guestId
     });
   } catch (error) {
     console.error('Get game error:', error);
@@ -361,11 +338,11 @@ router.get('/user/history', auth, async (req, res) => {
       ],
       gameStatus: 'finished'
     })
-    .populate('players.white.userId', 'username')
-    .populate('players.black.userId', 'username')
-    .sort({ endedAt: -1 })
-    .skip(skip)
-    .limit(limit);
+      .populate('players.white.userId', 'username')
+      .populate('players.black.userId', 'username')
+      .sort({ endedAt: -1 })
+      .skip(skip)
+      .limit(limit);
 
     const total = await Game.countDocuments({
       $or: [

@@ -120,6 +120,11 @@ class SocketService {
     }
   }
 
+  // Method to check connection status (for consistency)
+  getIsConnected() {
+    return this.isConnected && this.socket?.connected;
+  }
+
   // Event handling
   on(event, callback) {
     if (!this.socket) {
@@ -189,9 +194,9 @@ class SocketService {
     this.emit('create_room', gameData);
   }
 
-  joinRoom(roomId, spectate = false) {
+  joinRoom(roomId, spectate = false, password = null) {
     this.currentRoom = roomId;
-    this.emit('join_room', { roomId, spectate });
+    this.emit('join_room', { roomId, spectate, password });
   }
 
   leaveRoom(roomId) {
@@ -221,6 +226,10 @@ class SocketService {
     this.emit('resign', { roomId });
   }
 
+  declareTimeout(roomId, timeoutColor) {
+    this.emit('declare_timeout', { roomId, timeoutColor });
+  }
+
   requestReconnect(roomId) {
     this.emit('reconnect_to_room', { roomId });
   }
@@ -228,6 +237,16 @@ class SocketService {
   // Connection status
   isSocketConnected() {
     return this.socket?.connected || false;
+  }
+
+  // Alias for compatibility
+  isConnected() {
+    return this.isSocketConnected();
+  }
+
+  // Get socket instance
+  getSocket() {
+    return this.socket;
   }
 
   // Get current room

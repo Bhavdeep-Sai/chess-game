@@ -36,7 +36,7 @@ const initializeBoard = () => {
 };
 
 // Get all possible moves for a piece
-const getPossibleMoves = (board, row, col, piece) => {
+const getPossibleMoves = (board, row, col, piece, castlingRights = null) => {
   const moves = [];
   const { type, color } = piece;
   
@@ -58,6 +58,10 @@ const getPossibleMoves = (board, row, col, piece) => {
       break;
     case PIECES.KING:
       moves.push(...getKingMoves(board, row, col, color));
+      // Add castling moves if castling rights are provided
+      if (castlingRights) {
+        moves.push(...getCastlingMoves(board, row, col, color, castlingRights));
+      }
       break;
     default:
       break;
@@ -203,12 +207,138 @@ const isValidPosition = (row, col) => {
   return row >= 0 && row < 8 && col >= 0 && col < 8;
 };
 
+// Check if castling is possible
+const canCastle = (board, color, side, castlingRights) => {
+  // Check if castling rights exist
+  if (!castlingRights[color][side]) {
+    return false;
+  }
+
+  const row = color === COLORS.WHITE ? 7 : 0;
+  const king = board[row][4];
+  
+  // Check if king is in the correct position
+  if (!king || king.type !== PIECES.KING || king.color !== color) {
+    return false;
+  }
+
+  // Check if king is in check
+  if (isInCheck(board, color)) {
+    return false;
+  }
+
+  if (side === 'kingside') {
+    // Check rook position
+    const rook = board[row][7];
+    if (!rook || rook.type !== PIECES.ROOK || rook.color !== color) {
+      return false;
+    }
+
+    // Check squares between king and rook are empty
+    if (board[row][5] || board[row][6]) {
+      return false;
+    }
+
+    // Check that king doesn't pass through or end up in check
+    const tempBoard1 = board.map(r => [...r]);
+    tempBoard1[row][5] = tempBoard1[row][4];
+    tempBoard1[row][4] = null;
+    if (isInCheck(tempBoard1, color)) {
+      return false;
+    }
+
+    const tempBoard2 = board.map(r => [...r]);
+    tempBoard2[row][6] = tempBoard2[row][4];
+    tempBoard2[row][4] = null;
+    if (isInCheck(tempBoard2, color)) {
+      return false;
+    }
+  } else if (side === 'queenside') {
+    // Check rook position
+    const rook = board[row][0];
+    if (!rook || rook.type !== PIECES.ROOK || rook.color !== color) {
+      return false;
+    }
+
+    // Check squares between king and rook are empty
+    if (board[row][1] || board[row][2] || board[row][3]) {
+      return false;
+    }
+
+    // Check that king doesn't pass through or end up in check
+    const tempBoard1 = board.map(r => [...r]);
+    tempBoard1[row][3] = tempBoard1[row][4];
+    tempBoard1[row][4] = null;
+    if (isInCheck(tempBoard1, color)) {
+      return false;
+    }
+
+    const tempBoard2 = board.map(r => [...r]);
+    tempBoard2[row][2] = tempBoard2[row][4];
+    tempBoard2[row][4] = null;
+    if (isInCheck(tempBoard2, color)) {
+      return false;
+    }
+  }
+
+  return true;
+};
+
+// Check if a move is a castling move
+const isCastlingMove = (board, fromRow, fromCol, toRow, toCol) => {
+  const piece = board[fromRow][fromCol];
+  if (!piece || piece.type !== PIECES.KING) {
+    return false;
+  }
+  
+  // King must be on starting square
+  const startRow = piece.color === COLORS.WHITE ? 7 : 0;
+  if (fromRow !== startRow || fromCol !== 4) {
+    return false;
+  }
+  
+  // Check if it's a 2-square king move
+  if (toRow === startRow && (toCol === 6 || toCol === 2)) {
+    return true;
+  }
+  
+  return false;
+};
+
+// Get castling moves for the king
+const getCastlingMoves = (board, row, col, color, castlingRights) => {
+  const moves = [];
+  
+  if (row !== (color === COLORS.WHITE ? 7 : 0) || col !== 4) {
+    return moves; // King not in starting position
+  }
+  
+  // Kingside castling
+  if (canCastle(board, color, 'kingside', castlingRights)) {
+    moves.push([row, 6]);
+  }
+  
+  // Queenside castling
+  if (canCastle(board, color, 'queenside', castlingRights)) {
+    moves.push([row, 2]);
+  }
+  
+  return moves;
+};
+
 // Check if a move is valid
-const isValidMove = (board, fromRow, fromCol, toRow, toCol) => {
+const isValidMove = (board, fromRow, fromCol, toRow, toCol, castlingRights = null) => {
   const piece = board[fromRow][fromCol];
   if (!piece) return false;
   
-  const possibleMoves = getPossibleMoves(board, fromRow, fromCol, piece);
+  // Check if it's a castling move
+  if (isCastlingMove(board, fromRow, fromCol, toRow, toCol)) {
+    if (!castlingRights) return false;
+    const side = toCol === 6 ? 'kingside' : 'queenside';
+    return canCastle(board, piece.color, side, castlingRights);
+  }
+  
+  const possibleMoves = getPossibleMoves(board, fromRow, fromCol, piece, castlingRights);
   return possibleMoves.some(([row, col]) => row === toRow && col === toCol);
 };
 
@@ -216,6 +346,26 @@ const isValidMove = (board, fromRow, fromCol, toRow, toCol) => {
 const makeMove = (board, fromRow, fromCol, toRow, toCol, promotion = null) => {
   const newBoard = board.map(row => [...row]);
   const piece = newBoard[fromRow][fromCol];
+  
+  // Handle castling
+  if (isCastlingMove(board, fromRow, fromCol, toRow, toCol)) {
+    // Move the king
+    newBoard[toRow][toCol] = piece;
+    newBoard[fromRow][fromCol] = null;
+    
+    // Move the rook
+    if (toCol === 6) { // Kingside castling
+      const rook = newBoard[fromRow][7];
+      newBoard[fromRow][5] = rook;
+      newBoard[fromRow][7] = null;
+    } else if (toCol === 2) { // Queenside castling
+      const rook = newBoard[fromRow][0];
+      newBoard[fromRow][3] = rook;
+      newBoard[fromRow][0] = null;
+    }
+    
+    return newBoard;
+  }
   
   // Handle pawn promotion
   if (piece.type === PIECES.PAWN && promotion && 
@@ -232,7 +382,7 @@ const makeMove = (board, fromRow, fromCol, toRow, toCol, promotion = null) => {
 };
 
 // Check if a move requires pawn promotion
-const requiresPromotion = (board, fromRow, fromCol, toRow, toCol) => {
+const requiresPromotion = (board, fromRow, fromCol, toRow) => {
   const piece = board[fromRow][fromCol];
   if (!piece || piece.type !== PIECES.PAWN) return false;
   
@@ -296,6 +446,31 @@ const isCheckmate = (board, color) => {
   return true; // No moves can get out of check
 };
 
+// Check if it's stalemate (no legal moves but not in check)
+const isStalemate = (board, color) => {
+  // First check if king is in check - if yes, it's not stalemate
+  if (isInCheck(board, color)) return false;
+  
+  // Check if player has any legal moves
+  for (let fromRow = 0; fromRow < 8; fromRow++) {
+    for (let fromCol = 0; fromCol < 8; fromCol++) {
+      const piece = board[fromRow][fromCol];
+      if (piece && piece.color === color) {
+        const moves = getPossibleMoves(board, fromRow, fromCol, piece);
+        
+        for (const [toRow, toCol] of moves) {
+          const tempBoard = makeMove(board, fromRow, fromCol, toRow, toCol);
+          if (!isInCheck(tempBoard, color)) {
+            return false; // Found a legal move, not stalemate
+          }
+        }
+      }
+    }
+  }
+  
+  return true; // No legal moves and not in check = stalemate
+};
+
 module.exports = {
   PIECES,
   COLORS,
@@ -305,5 +480,9 @@ module.exports = {
   makeMove,
   requiresPromotion,
   isInCheck,
-  isCheckmate
+  isCheckmate,
+  isStalemate,
+  isCastlingMove,
+  canCastle,
+  getCastlingMoves
 };

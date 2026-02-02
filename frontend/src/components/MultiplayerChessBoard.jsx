@@ -1,18 +1,15 @@
-import React, { useState, useEffect, useCallback } from 'react';
-import Square from './Square';
-import GameInfo from './GameInfo';
-import ChatBox from './ChatBox';
-import MoveHistory from './MoveHistory';
-import PromotionModal from './PromotionModal';
-import CapturedPieces from './CapturedPieces';
-import ThemeToggle from './ThemeToggle';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
+import RoomLobby from './RoomLobby';
+import GameBoard from './GameBoard';
+import Results from './Results';
 import socketService from '../services/socket';
 import { gamesApi } from '../services/api';
 import { getLegalMovesWithTypes } from '../utils/chess';
-import { useTheme } from '../hooks/useTheme';
+import showToast from '../utils/toast';
+import CustomAlert from './CustomAlert';
 
-const MultiplayerChessBoard = ({ roomId, playerColor: initialPlayerColor, isGuest, guestData, onLeaveGame }) => {
-  const theme = useTheme();
+const MultiplayerChessBoard = ({ roomId, playerColor: initialPlayerColor, isGuest, guestData, onLeaveGame, password }) => {
+  const isCleaningUp = useRef(false);
   const [gameState, setGameState] = useState(null);
   const [playerColor, setPlayerColor] = useState(initialPlayerColor);
   const [selectedSquare, setSelectedSquare] = useState(null);
@@ -23,7 +20,6 @@ const MultiplayerChessBoard = ({ roomId, playerColor: initialPlayerColor, isGues
   const [timeLeft, setTimeLeft] = useState({ white: 0, black: 0 });
   const [isReady, setIsReady] = useState(false);
   const [messages, setMessages] = useState([]);
-  const [isSpectator, setIsSpectator] = useState(false);
   const [connectionStatus, setConnectionStatus] = useState('connecting');
   const [isInCheck, setIsInCheck] = useState(false);
   const [promotionData, setPromotionData] = useState(null);
@@ -32,49 +28,97 @@ const MultiplayerChessBoard = ({ roomId, playerColor: initialPlayerColor, isGues
   const [moveStartTime, setMoveStartTime] = useState(null);
   const [lastMoveTime, setLastMoveTime] = useState(null);
   const [lastMove, setLastMove] = useState(null);
+  const [invalidMovePiece, setInvalidMovePiece] = useState(null); // For tracking invalid move animation
+  const [drawOffer, setDrawOffer] = useState(null); // For tracking draw offers
+  const [showDrawOfferDialog, setShowDrawOfferDialog] = useState(false); // For showing draw offer dialog
+  const [alertConfig, setAlertConfig] = useState({ isOpen: false, title: '', message: '', onConfirm: null, type: 'info' });
 
   // Initialize socket connection
   useEffect(() => {
     const connectSocket = () => {
-      console.log('Initializing socket connection...');
       if (isGuest && guestData) {
-        console.log('Connecting as guest with data:', guestData);
         socketService.connectAsGuest(guestData.id, guestData.username);
       } else {
-        console.log('Connecting as authenticated user');
         socketService.connect();
       }
     };
 
     connectSocket();
 
+    // Track if component is still mounted
+    let isMounted = true;
+    let hasJoinedRoom = false;
+
+    // Function to join room
+    const joinRoomWhenReady = () => {
+      if (!isMounted || isCleaningUp.current) {
+        console.log('Not joining room - component unmounted or cleaning up');
+        return;
+      }
+
+      if (!roomId) {
+        console.log('No roomId provided');
+        return;
+      }
+
+      if (!socketService.isSocketConnected()) {
+        console.log('Socket not connected yet, waiting...');
+        return;
+      }
+
+      if (hasJoinedRoom) {
+        console.log('Already joined room');
+        return;
+      }
+
+      console.log(`[MultiplayerChessBoard] Joining room ${roomId} as ${isGuest ? 'guest' : 'user'}`);
+      socketService.joinRoom(roomId, false, password);
+      hasJoinedRoom = true;
+      setConnectionStatus('connected');
+    };
+
     // Handle socket connection status
     const handleConnect = () => {
-      console.log('Socket connected in chess board');
-      setConnectionStatus('connected');
-      // Join room once connected
-      if (roomId) {
-        console.log('Joining room:', roomId);
-        // Always join as player unless explicitly spectating
-        socketService.joinRoom(roomId, false);
-      }
+      console.log('Socket connected event received');
+      if (!isMounted || isCleaningUp.current) return;
+      
+      // Wait a bit for authentication to complete before joining room
+      setTimeout(() => {
+        joinRoomWhenReady();
+      }, 500);
     };
 
     const handleDisconnect = () => {
-      console.log('Socket disconnected in chess board');
+      console.log('Socket disconnected');
+      if (!isMounted) return;
       setConnectionStatus('connecting');
+      hasJoinedRoom = false;
     };
 
+    // Listen for socket events
     socketService.on('connect', handleConnect);
     socketService.on('disconnect', handleDisconnect);
 
+    // CRITICAL FIX: If socket is already connected, join immediately
+    // This happens when navigating from lobby (socket is already connected)
+    if (socketService.isSocketConnected()) {
+      console.log('Socket already connected, joining room immediately');
+      setTimeout(() => {
+        joinRoomWhenReady();
+      }, 100); // Small delay to ensure component is fully mounted
+    }
+
     return () => {
-      console.log('Cleaning up socket listeners');
+      isMounted = false;
       socketService.off('connect', handleConnect);
       socketService.off('disconnect', handleDisconnect);
-      socketService.removeAllListeners();
+      // DON'T call removeAllListeners() - it breaks lobby socket listeners!
+      // Clear current room when component unmounts
+      if (!isCleaningUp.current) {
+        socketService.clearCurrentRoom();
+      }
     };
-  }, [isGuest, guestData, roomId, isSpectator]);
+  }, [isGuest, guestData, roomId, password]);
 
   // Calculate captured pieces from moves
   const calculateCapturedPieces = useCallback((moves) => {
@@ -104,44 +148,22 @@ const MultiplayerChessBoard = ({ roomId, playerColor: initialPlayerColor, isGues
 
   // Update isMyTurn when gameState or playerColor changes
   useEffect(() => {
-    if (gameState && playerColor && !isSpectator) {
+    if (gameState && playerColor) {
       const myTurn = gameState.currentPlayer === playerColor;
-      console.log('Turn calculation:', {
-        currentPlayer: gameState.currentPlayer,
-        playerColor,
-        isSpectator,
-        myTurn
-      });
       setIsMyTurn(myTurn);
     } else {
-      console.log('Turn calculation failed:', {
-        hasGameState: !!gameState,
-        playerColor,
-        isSpectator,
-        currentPlayer: gameState?.currentPlayer
-      });
       setIsMyTurn(false);
     }
-  }, [gameState, playerColor, isSpectator]);
+  }, [gameState, playerColor]);
 
-  // Debug effect to track playerColor changes
-  useEffect(() => {
-    console.log('PlayerColor changed:', {
-      newPlayerColor: playerColor,
-      gameState: !!gameState,
-      currentPlayer: gameState?.currentPlayer,
-      isSpectator
-    });
-  }, [playerColor, gameState, isSpectator]);
   const loadGameState = useCallback(async () => {
+    if (isCleaningUp.current) return; // Don't load if cleaning up
     try {
       const response = await gamesApi.getGame(roomId, isGuest ? guestData.id : null);
       const gameData = response.data.game;
+      if (isCleaningUp.current) return; // Check again after async call
       setGameState(gameData);
       setPlayerColor(response.data.playerColor); // Update player color from API
-      setIsSpectator(!response.data.playerColor);
-
-      console.log('API response playerColor:', response.data.playerColor);
 
       // Check if both players are ready AND exist (check all identification methods)
       const hasWhitePlayer = gameData.players?.white?.userId || gameData.players?.white?.guestId || gameData.players?.white?.username;
@@ -150,53 +172,41 @@ const MultiplayerChessBoard = ({ roomId, playerColor: initialPlayerColor, isGues
       const blackReady = gameData.players?.black?.isReady || false;
       setBothPlayersReady(hasWhitePlayer && hasBlackPlayer && whiteReady && blackReady);
 
-      console.log('Game state loaded:', {
-        hasWhitePlayer,
-        hasBlackPlayer,
-        whiteReady,
-        blackReady,
-        bothReady: hasWhitePlayer && hasBlackPlayer && whiteReady && blackReady,
-        gameStatus: gameData.gameStatus,
-        whitePlayer: gameData.players?.white,
-        blackPlayer: gameData.players?.black
-      });
-
-    } catch (error) {
-      console.error('Failed to load game state:', error);
+    } catch {
+      showToast.error('Failed to load game state');
     }
   }, [roomId, isGuest, guestData]);
+
+  const handleLeaveGame = useCallback(() => {
+    // Leave the room through socket
+    if (socketService.isSocketConnected() && roomId) {
+      socketService.leaveRoom(roomId);
+    }
+
+    // Clear the current room but keep socket connected
+    socketService.clearCurrentRoom();
+
+    // Call the parent handler to navigate back to lobby
+    onLeaveGame();
+  }, [roomId, onLeaveGame]);
 
   // Set up socket event listeners
   useEffect(() => {
     const handleGameState = (data) => {
-      console.log('Received game_state event - RAW DATA:', data);
-      console.log('Current state before update:', {
-        currentPlayerColor: playerColor,
-        currentIsSpectator: isSpectator,
-        currentGameStatus: gameStatus
-      });
-      
-      console.log('Received game_state:', {
-        playerColor: data.playerColor,
-        isSpectator: data.isSpectator,
-        gameStatus: data.game?.gameStatus,
-        roomId: data.game?.roomId,
-        currentPlayer: data.game?.currentPlayer
-      });
-      
+      if (isCleaningUp.current) return;
       setGameState(data.game);
-      console.log('Setting playerColor to:', data.playerColor);
-      setPlayerColor(data.playerColor); // Update player color from backend
-      setIsSpectator(data.isSpectator || false);
+      // Only update playerColor if it's explicitly provided (not null)
+      if (data.playerColor !== null && data.playerColor !== undefined) {
+        setPlayerColor(data.playerColor);
+      }
       setGameStatus(data.game.gameStatus);
 
       // Set ready state based on backend data
-      if (data.playerColor && data.game?.players) {
-        const isPlayerReady = data.playerColor === 'white' 
+      if (playerColor && data.game?.players) {
+        const isPlayerReady = playerColor === 'white' 
           ? data.game.players.white?.isReady 
           : data.game.players.black?.isReady;
         setIsReady(!!isPlayerReady);
-        console.log('Updated ready state:', { playerColor: data.playerColor, isReady: !!isPlayerReady });
       }
 
       if (data.game.timeControl) {
@@ -213,31 +223,24 @@ const MultiplayerChessBoard = ({ roomId, playerColor: initialPlayerColor, isGues
       const blackReady = data.game.players?.black?.isReady || false;
       setBothPlayersReady(hasWhitePlayer && hasBlackPlayer && whiteReady && blackReady);
 
-      console.log('Socket game state updated:', {
-        hasWhitePlayer,
-        hasBlackPlayer,
-        whiteReady,
-        blackReady,
-        bothReady: hasWhitePlayer && hasBlackPlayer && whiteReady && blackReady,
-        gameStatus: data.game.gameStatus,
-        whitePlayer: data.game.players?.white,
-        blackPlayer: data.game.players?.black,
-        currentPlayer: data.game.currentPlayer,
-        myTurn: data.game.currentPlayer === data.playerColor && !data.isSpectator
-      });
+      // Handle draw offer state
+      if (data.game.drawOffer) {
+        setDrawOffer(data.game.drawOffer);
+        // Show dialog if we're the recipient of the draw offer
+        const currentPlayer = data.playerColor === 'white' ? 'white' : 'black';
+        if (data.game.drawOffer.from !== currentPlayer) {
+          setShowDrawOfferDialog(true);
+        }
+      } else {
+        setDrawOffer(null);
+        setShowDrawOfferDialog(false);
+      }
 
-      setIsMyTurn(data.game.currentPlayer === data.playerColor && !data.isSpectator);
+      setIsMyTurn(data.game.currentPlayer === data.playerColor);
       setConnectionStatus('connected');
     };
 
     const handleMoveMade = (data) => {
-      console.log('Move made received:', {
-        currentPlayer: data.currentPlayer,
-        playerColor: playerColor,
-        isSpectator: isSpectator,
-        shouldBeMyTurn: data.currentPlayer === playerColor && !isSpectator
-      });
-      
       setGameState(prev => ({
         ...prev,
         board: data.board,
@@ -250,7 +253,7 @@ const MultiplayerChessBoard = ({ roomId, playerColor: initialPlayerColor, isGues
       setSelectedSquare(null);
       setPossibleMoves([]);
       setCaptureMoves([]);
-      setIsMyTurn(data.currentPlayer === playerColor && !isSpectator);
+      setIsMyTurn(data.currentPlayer === playerColor);
       setIsInCheck(data.isCheck && data.currentPlayer === playerColor);
       
       // Track last move for highlighting
@@ -270,7 +273,6 @@ const MultiplayerChessBoard = ({ roomId, playerColor: initialPlayerColor, isGues
     };
 
     const handlePromotionRequired = (data) => {
-      console.log('Promotion required:', data);
       setPromotionData(data);
     };
 
@@ -279,14 +281,19 @@ const MultiplayerChessBoard = ({ roomId, playerColor: initialPlayerColor, isGues
     };
 
     const handlePlayerJoined = (data) => {
-      console.log('Player joined:', data);
-      // Refresh game state when a player joins
-      loadGameState();
+      
+      // Immediately add a system message
+      setMessages(prev => [...prev, {
+        username: 'System',
+        message: `${data.username} joined the game`,
+        isSystem: true,
+        timestamp: new Date()
+      }]);
+      
+      // No need to call loadGameState() - backend sends updated game_state via socket
     };
 
     const handlePlayerDisconnected = (data) => {
-      console.log('Player disconnected:', data);
-
       // Add a system message about disconnection
       setMessages(prev => [...prev, {
         username: 'System',
@@ -297,7 +304,6 @@ const MultiplayerChessBoard = ({ roomId, playerColor: initialPlayerColor, isGues
     };
 
     const handlePlayerLeft = (data) => {
-      console.log('Player left:', data);
 
       // Update game state if game ended
       if (data.gameStatus === 'finished') {
@@ -320,6 +326,8 @@ const MultiplayerChessBoard = ({ roomId, playerColor: initialPlayerColor, isGues
 
     const handleGameStarted = () => {
       setGameStatus('active');
+      // Reload game state to ensure we have the latest data
+      loadGameState();
     };
 
     const handleGameEnded = (data) => {
@@ -332,36 +340,132 @@ const MultiplayerChessBoard = ({ roomId, playerColor: initialPlayerColor, isGues
     };
 
     const handleError = (error) => {
-      console.error('Socket error:', error);
-      
-      // Only show alerts for certain types of errors, and only when it's the user's turn
-      const currentIsMyTurn = gameState?.currentPlayer === playerColor && !isSpectator;
-      const shouldShowAlert = currentIsMyTurn && (
+      // Handle password/auth errors by going back to lobby
+      if (error.message?.includes('password') || error.message?.includes('Authentication required')) {
+        showToast.error(error.message || 'Authentication error');
+        setTimeout(() => {
+          handleLeaveGame(); // Go back to lobby
+        }, 2000);
+        return;
+      }
+
+      // Handle room not found error
+      if (error.message?.includes('not found') || error.message?.includes('room is full')) {
+        showToast.error(error.message || 'Room error');
+        setTimeout(() => {
+          handleLeaveGame(); // Go back to lobby
+        }, 2000);
+        return;
+      }
+
+      // Only show errors for certain types, and only when it's the user's turn
+      const currentIsMyTurn = gameState?.currentPlayer === playerColor;
+      const shouldShowError = currentIsMyTurn && (
         error.message?.includes('Invalid move') ||
         error.message?.includes('Not your turn') ||
         error.message?.includes('Game not found') ||
         error.message?.includes('Game is not active') ||
         error.message?.includes('You are not a player') ||
-        error.message?.includes('Authentication') ||
         error.message?.includes('Failed to')
       );
       
       // For "Move would put your king in check" only show if it's actually the user's turn
       const isCheckError = error.message?.includes('Move would put your king in check');
       
-      if (shouldShowAlert || (isCheckError && currentIsMyTurn)) {
-        alert(error.message || 'An error occurred');
-      } else if (isCheckError && !currentIsMyTurn) {
-        // Log but don't show alert for check errors when it's not user's turn
-        console.warn('Received check error during opponent turn (ignoring):', error.message);
-      } else {
-        // Show generic system errors that don't relate to moves
-        if (!error.message?.includes('Move would put your king in check') && 
-            !error.message?.includes('Invalid move') &&
-            !error.message?.includes('Not your turn')) {
-          alert(error.message || 'An error occurred');
-        }
+      if (shouldShowError || (isCheckError && currentIsMyTurn)) {
+        showToast.error(error.message || 'An error occurred');
+      } else if (!isCheckError && 
+          !error.message?.includes('Invalid move') &&
+          !error.message?.includes('Not your turn')) {
+        showToast.error(error.message || 'An error occurred');
       }
+    };
+
+    // Handle invalid move with visual feedback
+    const handleInvalidMove = (data) => {
+      // Set the piece position for animation
+      setInvalidMovePiece(data.piece);
+      
+      // Clear the selection and possible moves
+      setSelectedSquare(null);
+      setPossibleMoves([]);
+      setCaptureMoves([]);
+      
+      // Auto-clear the animation after 2 seconds
+      setTimeout(() => {
+        setInvalidMovePiece(null);
+      }, 2000);
+    };
+
+    // Handle draw offer received
+    const handleDrawOffered = (data) => {
+      setDrawOffer(data);
+      setShowDrawOfferDialog(true);
+    };
+
+    // Handle draw offer sent confirmation
+    const handleDrawOfferSent = (data) => {
+      setDrawOffer(data);
+      // Show a temporary message that draw offer was sent
+      setMessages(prev => [...prev, {
+        id: Date.now(),
+        username: 'System',
+        message: 'Draw offer sent to opponent',
+        timestamp: new Date(),
+        type: 'system'
+      }]);
+    };
+
+    // Handle draw offer declined
+    const handleDrawDeclined = () => {
+      setDrawOffer(null);
+      setShowDrawOfferDialog(false);
+      // Show a message that draw was declined
+      setMessages(prev => [...prev, {
+        id: Date.now(),
+        username: 'System',
+        message: 'Draw offer declined',
+        timestamp: new Date(),
+        type: 'system'
+      }]);
+    };
+
+    // Handle room closed by host
+    const handleRoomClosed = (data) => {
+      console.log('Room closed by host:', data);
+      
+      // Set cleanup flag immediately
+      isCleaningUp.current = true;
+      
+      // Clear current room from socket service
+      socketService.clearCurrentRoom();
+      
+      // Navigate back to lobby immediately WITHOUT disconnecting socket
+      onLeaveGame();
+      
+      // Show toast notification after navigation
+      setTimeout(() => {
+        showToast.error(data.message || 'The host has closed the room');
+      }, 100);
+    };
+
+    // Handle being kicked from room
+    const handleKickedFromRoom = (data) => {
+      console.log('Kicked from room:', data);
+      
+      // Set cleanup flag immediately
+      isCleaningUp.current = true;
+      
+      // Clear current room from socket service
+      socketService.clearCurrentRoom();
+      
+      // Navigate back to lobby immediately
+      onLeaveGame();
+      
+      // Show toast notification after navigation
+      setTimeout(() => {
+        showToast.error(data.message || 'You have been removed from the room');
+      }, 100);
     };
 
     // Register event listeners
@@ -375,20 +479,35 @@ const MultiplayerChessBoard = ({ roomId, playerColor: initialPlayerColor, isGues
     socketService.on('game_started', handleGameStarted);
     socketService.on('game_ended', handleGameEnded);
     socketService.on('error', handleError);
+    socketService.on('invalid_move', handleInvalidMove);
+    socketService.on('draw_offered', handleDrawOffered);
+    socketService.on('draw_offer_sent', handleDrawOfferSent);
+    socketService.on('draw_declined', handleDrawDeclined);
+    socketService.on('room_closed', handleRoomClosed);
+    socketService.on('kicked_from_room', handleKickedFromRoom);
 
     return () => {
-      socketService.off('game_state', handleGameState);
-      socketService.off('move_made', handleMoveMade);
-      socketService.off('promotion_required', handlePromotionRequired);
-      socketService.off('chat_message', handleChatMessage);
-      socketService.off('player_joined', handlePlayerJoined);
-      socketService.off('player_disconnected', handlePlayerDisconnected);
-      socketService.off('player_left', handlePlayerLeft);
-      socketService.off('game_started', handleGameStarted);
-      socketService.off('game_ended', handleGameEnded);
-      socketService.off('error', handleError);
+      // Only remove listeners if not already cleaning up
+      if (!isCleaningUp.current) {
+        socketService.off('game_state', handleGameState);
+        socketService.off('move_made', handleMoveMade);
+        socketService.off('promotion_required', handlePromotionRequired);
+        socketService.off('chat_message', handleChatMessage);
+        socketService.off('player_joined', handlePlayerJoined);
+        socketService.off('player_disconnected', handlePlayerDisconnected);
+        socketService.off('player_left', handlePlayerLeft);
+        socketService.off('game_started', handleGameStarted);
+        socketService.off('game_ended', handleGameEnded);
+        socketService.off('error', handleError);
+        socketService.off('invalid_move', handleInvalidMove);
+        socketService.off('draw_offered', handleDrawOffered);
+        socketService.off('draw_offer_sent', handleDrawOfferSent);
+        socketService.off('draw_declined', handleDrawDeclined);
+        socketService.off('room_closed', handleRoomClosed);
+        socketService.off('kicked_from_room', handleKickedFromRoom);
+      }
     };
-  }, [playerColor, isSpectator, roomId, loadGameState, gameState, gameStatus, lastMoveTime]);
+  }, [playerColor, roomId, loadGameState, gameState, gameStatus, lastMoveTime, handleLeaveGame, onLeaveGame]);
 
   // Join the game room - removed as it's now handled in connection effect
   // useEffect(() => {
@@ -398,7 +517,9 @@ const MultiplayerChessBoard = ({ roomId, playerColor: initialPlayerColor, isGues
   // }, [roomId, isSpectator]);
 
   useEffect(() => {
-    loadGameState();
+    if (!isCleaningUp.current) {
+      loadGameState();
+    }
   }, [loadGameState]);
 
   // Removed auto-ready logic - users must manually click Ready
@@ -438,15 +559,25 @@ const MultiplayerChessBoard = ({ roomId, playerColor: initialPlayerColor, isGues
         const newTime = { ...prev };
         if (gameState.currentPlayer === 'white') {
           newTime.white = Math.max(0, newTime.white - 1000);
+          // Check for timeout
+          if (newTime.white === 0 && prev.white > 0) {
+            // White player timed out
+            socketService.declareTimeout(roomId, 'white');
+          }
         } else {
           newTime.black = Math.max(0, newTime.black - 1000);
+          // Check for timeout
+          if (newTime.black === 0 && prev.black > 0) {
+            // Black player timed out
+            socketService.declareTimeout(roomId, 'black');
+          }
         }
         return newTime;
       });
     }, 1000);
 
     return () => clearInterval(interval);
-  }, [gameStatus, gameState]);
+  }, [gameStatus, gameState, roomId]);
 
   // Track turn start time for move timing
   useEffect(() => {
@@ -458,38 +589,19 @@ const MultiplayerChessBoard = ({ roomId, playerColor: initialPlayerColor, isGues
   // Emergency fallback to set playerColor if it's undefined but we have gameState
   useEffect(() => {
     if (!playerColor && gameState && (isGuest && guestData)) {
-      console.log('Emergency playerColor detection:', {
-        guestId: guestData.id,
-        username: guestData.username,
-        whitePlayer: gameState.players?.white,
-        blackPlayer: gameState.players?.black
-      });
-
       // Try to match by guestId or username
       if (gameState.players?.white?.guestId === guestData.id || 
           gameState.players?.white?.username === guestData.username) {
-        console.log('Emergency setting playerColor to white');
         setPlayerColor('white');
       } else if (gameState.players?.black?.guestId === guestData.id || 
                 gameState.players?.black?.username === guestData.username) {
-        console.log('Emergency setting playerColor to black');
         setPlayerColor('black');
       }
     }
   }, [playerColor, gameState, isGuest, guestData]);
 
   const handleSquareClick = useCallback((row, col) => {
-    console.log('Square clicked:', {
-      row, col, 
-      isMyTurn, 
-      gameStatus, 
-      playerColor, 
-      currentPlayer: gameState?.currentPlayer,
-      piece: gameState?.board?.[row]?.[col]
-    });
-    
     if (!isMyTurn || gameStatus !== 'active') {
-      console.log('Move blocked:', { isMyTurn, gameStatus });
       return;
     }
 
@@ -500,7 +612,7 @@ const MultiplayerChessBoard = ({ roomId, playerColor: initialPlayerColor, isGues
       if (piece && piece.color === playerColor) {
         setSelectedSquare({ row, col });
         // Calculate legal moves that don't leave king in check
-        const movesWithTypes = getLegalMovesWithTypes(gameState.board, row, col, piece);
+        const movesWithTypes = getLegalMovesWithTypes(gameState.board, row, col, piece, gameState.castlingRights);
         const regularMoves = movesWithTypes.filter(move => !move.isCapture).map(move => [move.row, move.col]);
         const captures = movesWithTypes.filter(move => move.isCapture).map(move => [move.row, move.col]);
         setPossibleMoves(regularMoves);
@@ -522,7 +634,7 @@ const MultiplayerChessBoard = ({ roomId, playerColor: initialPlayerColor, isGues
     // If clicking another piece of the same color, select it instead
     if (piece && piece.color === playerColor) {
       setSelectedSquare({ row, col });
-      const movesWithTypes = getLegalMovesWithTypes(gameState.board, row, col, piece);
+      const movesWithTypes = getLegalMovesWithTypes(gameState.board, row, col, piece, gameState.castlingRights);
       const regularMoves = movesWithTypes.filter(move => !move.isCapture).map(move => [move.row, move.col]);
       const captures = movesWithTypes.filter(move => move.isCapture).map(move => [move.row, move.col]);
       setPossibleMoves(regularMoves);
@@ -534,21 +646,46 @@ const MultiplayerChessBoard = ({ roomId, playerColor: initialPlayerColor, isGues
     const moveTime = moveStartTime ? Date.now() - moveStartTime : 0;
     setLastMoveTime(moveTime);
 
-    // Try to make a move
+    // Try to make a move (let backend handle promotion validation)
     socketService.makeMove(roomId, { row: fromRow, col: fromCol }, { row, col }, moveStartTime);
   }, [isMyTurn, gameStatus, gameState, selectedSquare, playerColor, roomId, moveStartTime]);
 
-  const handleLeaveGame = () => {
-    // Leave the room through socket
-    if (socketService.isSocketConnected() && roomId) {
-      socketService.leaveRoom(roomId);
+  const handleCloseRoom = () => {
+    // Check if socket is connected
+    if (!socketService.isSocketConnected()) {
+      showToast.error('Cannot close room - not connected to server');
+      return;
     }
-
-    // Disconnect socket
-    socketService.disconnect();
-
-    // Call the parent handler
+    
+    // Set cleanup flag to prevent any further state updates
+    isCleaningUp.current = true;
+    
+    // Emit close_room event to backend
+    const socket = socketService.getSocket();
+    socket.emit('close_room', { roomId });
+    
+    // Clear current room immediately
+    socketService.clearCurrentRoom();
+    
+    // Navigate to lobby immediately
     onLeaveGame();
+  };
+
+  const handleKickPlayer = (color) => {
+    const playerToKick = gameState?.players?.[color];
+    if (playerToKick && playerToKick.username) {
+      setAlertConfig({
+        isOpen: true,
+        title: 'Remove Player',
+        message: `Are you sure you want to remove ${playerToKick.username} from the room?`,
+        type: 'warning',
+        onConfirm: () => {
+          socketService.emit('kick_player', { roomId, playerColor: color });
+          setAlertConfig(prev => ({ ...prev, isOpen: false }));
+        },
+        showCancel: true
+      });
+    }
   };
 
   // Get current user's username
@@ -557,24 +694,57 @@ const MultiplayerChessBoard = ({ roomId, playerColor: initialPlayerColor, isGues
       return guestData.username;
     }
     
-    if (gameState && playerColor && !isSpectator) {
+    if (gameState && playerColor) {
       // Get the username of the current player based on their color
       return gameState.players?.[playerColor]?.username;
     }
     
     return null;
-  }, [isGuest, guestData, gameState, playerColor, isSpectator]);
+  }, [isGuest, guestData, gameState, playerColor]);
+
+  // Check if current user is the host (white player/creator)
+  const isHost = useCallback(() => {
+    if (!gameState || !gameState.players || !gameState.players.white) {
+      return false;
+    }
+
+    const whitePlayer = gameState.players.white;
+    
+    // Check if we're the white player
+    if (isGuest && guestData) {
+      return whitePlayer.guestId === guestData.id || whitePlayer.username === guestData.username;
+    }
+    
+    return playerColor === 'white';
+  }, [gameState, playerColor, isGuest, guestData]);
 
   const handlePlayerReady = () => {
-    console.log('Manual player ready clicked:', { roomId, playerColor, isSpectator });
     socketService.playerReady(roomId);
     setIsReady(true);
   };
 
   const handleResign = () => {
-    if (window.confirm('Are you sure you want to resign?')) {
-      socketService.resign(roomId);
-    }
+    setAlertConfig({
+      isOpen: true,
+      title: 'Resign Game',
+      message: 'Are you sure you want to resign?',
+      type: 'warning',
+      onConfirm: () => {
+        socketService.resign(roomId);
+        setAlertConfig(prev => ({ ...prev, isOpen: false }));
+      },
+      showCancel: true
+    });
+  };
+
+  const handleOfferDraw = () => {
+    socketService.emit('offer_draw', { roomId });
+  };
+
+  const handleRespondToDraw = (accept) => {
+    socketService.emit('respond_draw', { roomId, accept });
+    setShowDrawOfferDialog(false);
+    setDrawOffer(null);
   };
 
   const handleSendMessage = (message) => {
@@ -592,412 +762,89 @@ const MultiplayerChessBoard = ({ roomId, playerColor: initialPlayerColor, isGues
     setPromotionData(null);
   };
 
-  // Helper function to check if the king at given position is in check
-  const isKingInCheck = (row, col) => {
-    if (!gameState?.board) return false;
-    const piece = gameState.board[row][col];
-    return piece && piece.type === 'king' && isInCheck && piece.color === playerColor;
-  };
-
-  const isSquareSelected = useCallback((row, col) => {
-    return selectedSquare && selectedSquare.row === row && selectedSquare.col === col;
-  }, [selectedSquare]);
-
-  const isValidMoveSquare = useCallback((row, col) => {
-    return possibleMoves.some(([moveRow, moveCol]) => moveRow === row && moveCol === col);
-  }, [possibleMoves]);
-
-  const isCaptureSquare = useCallback((row, col) => {
-    return captureMoves.some(([moveRow, moveCol]) => moveRow === row && moveCol === col);
-  }, [captureMoves]);
-
-  const isLastMoveSquare = useCallback((row, col) => {
-    if (!lastMove) return false;
-    return (lastMove.from.row === row && lastMove.from.col === col) ||
-           (lastMove.to.row === row && lastMove.to.col === col);
-  }, [lastMove]);
-
-  const formatTime = (milliseconds) => {
-    const totalSeconds = Math.floor(milliseconds / 1000);
-    const minutes = Math.floor(totalSeconds / 60);
-    const seconds = totalSeconds % 60;
-    return `${minutes}:${seconds.toString().padStart(2, '0')}`;
-  };
-
-  const getGameStatusMessage = () => {
-    if (connectionStatus !== 'connected') {
-      return 'Connecting...';
-    }
-
-    switch (gameStatus) {
-      case 'waiting': {
-        // Check if both player slots are filled (check all identification methods)
-        const hasWhitePlayer = gameState?.players?.white?.userId || gameState?.players?.white?.guestId || gameState?.players?.white?.username;
-        const hasBlackPlayer = gameState?.players?.black?.userId || gameState?.players?.black?.guestId || gameState?.players?.black?.username;
-        
-        if (!hasWhitePlayer && !hasBlackPlayer) {
-          return 'Waiting for players to join...';
-        } else if (!hasBlackPlayer) {
-          return 'Waiting for second player to join...';
-        } else if (!hasWhitePlayer) {
-          return 'Waiting for second player to join...';
-        } else {
-          // Both players exist, check ready status
-          const whiteReady = gameState?.players?.white?.isReady || false;
-          const blackReady = gameState?.players?.black?.isReady || false;
-          
-          if (!whiteReady && !blackReady) {
-            return 'Waiting for both players to be ready...';
-          } else if (!whiteReady) {
-            return 'Waiting for White player to be ready...';
-          } else if (!blackReady) {
-            return 'Waiting for Black player to be ready...';
-          } else {
-            return 'Starting game...';
-          }
-        }
-      }
-      case 'active':
-        if (isSpectator) {
-          return `${gameState?.currentPlayer === 'white' ? 'White' : 'Black'} to move`;
-        }
-        return isMyTurn ? 'Your turn' : 'Opponent\'s turn';
-      case 'finished':
-        if (gameState?.result?.winner === 'draw') {
-          return 'Game ended in a draw';
-        } else {
-          const winner = gameState?.result?.winner;
-          const winnerName = winner === 'white' ?
-            gameState?.players?.white?.username :
-            gameState?.players?.black?.username;
-          return `${winnerName} wins!`;
-        }
-      default:
-        return 'Game status unknown';
-    }
-  };
-
   if (!gameState) {
     return (
-      <div className={`flex justify-center items-center min-h-screen ${theme.colors.bg.primary}`}>
+      <div className="flex justify-center items-center min-h-screen bg-gray-50 dark:bg-gray-900">
         <div className="text-center">
-          <div className={`animate-spin rounded-full h-12 w-12 border-b-2 border-blue-600 mx-auto mb-4`}></div>
-          <p className={theme.colors.text.secondary}>Loading game...</p>
+          <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-blue-600 mx-auto mb-4"></div>
+          <p className="text-gray-600 dark:text-gray-400">Loading game...</p>
         </div>
       </div>
     );
   }
 
+  // Determine which view to show
+  const showLobby = gameStatus === 'waiting' && !bothPlayersReady;
+  const showGame = (gameStatus === 'active' || (gameStatus === 'waiting' && bothPlayersReady));
+  const showResults = gameStatus === 'finished';
+
   return (
-    <div className={`min-h-screen ${theme.colors.bg.primary} transition-colors duration-300`}>
-      {/* Theme Toggle - Fixed positioned for easy access */}
-      <div className="fixed top-4 right-4 z-50">
-        <ThemeToggle />
-      </div>
+    <div className="min-h-screen bg-gray-50 dark:bg-gray-900 transition-colors duration-200 overflow-hidden">
+      <CustomAlert
+        isOpen={alertConfig.isOpen}
+        onClose={() => setAlertConfig(prev => ({ ...prev, isOpen: false }))}
+        title={alertConfig.title}
+        message={alertConfig.message}
+        onConfirm={alertConfig.onConfirm}
+        type={alertConfig.type}
+        showCancel={alertConfig.showCancel}
+      />
       
-      <div className="flex flex-col lg:flex-row items-center justify-center gap-4 lg:gap-6 py-4 px-5 lg:p-8 min-h-screen w-full mx-auto">
-        {/* Game Header - Mobile */}
-        <div className="lg:hidden w-full text-center mb-4">
-          <h1 className={`text-2xl lg:text-3xl font-bold ${theme.colors.text.primary} mb-2 flex items-center justify-center`}>
-            <svg className={`w-6 h-6 mr-2 ${theme.colors.text.accent}`} fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} 
-                d="M17 14v6m-3-3h6M6 10h2a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v2a2 2 0 002 2zm10 0h2a2 2 0 002-2V6a2 2 0 00-2-2h-2a2 2 0 00-2 2v2a2 2 0 002 2zM6 20h2a2 2 0 002-2v-2a2 2 0 00-2-2H6a2 2 0 00-2 2v2a2 2 0 002 2z" />
-            </svg>
-            Room: {roomId}
-          </h1>
-          <div className={`text-lg font-semibold ${theme.colors.text.secondary} mb-2`}>
-            {getGameStatusMessage()}
-          </div>
-          {isSpectator && (
-            <div className={`text-sm font-medium ${theme.colors.text.accent} bg-blue-50 dark:bg-blue-900/30 px-3 py-1 rounded-full inline-block`}>
-              <svg className="w-4 h-4 mr-1 inline" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} 
-                  d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} 
-                  d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z" />
-              </svg>
-              Spectating
-            </div>
-          )}
-        </div>
-
-        {/* Left Panel - Game Info and Controls */}
-        <div className="order-2 lg:order-1 w-full lg:w-80 flex-shrink-0">
-          {/* Captured Pieces Display */}
-          {(bothPlayersReady || gameStatus === 'active' || gameStatus === 'finished') && (
-            <div className="mb-4">
-              <CapturedPieces capturedPieces={capturedPieces} />
-            </div>
-          )}
-
-          <div className={`${theme.colors.card.background} rounded-lg shadow-lg ${theme.colors.card.shadow} p-4 lg:p-6 mb-4 transition-colors duration-300`}>
-            <div className="text-center mb-4">
-              <h3 className={`text-lg lg:text-xl font-semibold ${theme.colors.text.primary} flex items-center justify-center`}>
-                <svg className={`w-6 h-6 mr-2 ${theme.colors.text.accent}`} fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} 
-                    d="M17 14v6m-3-3h6M6 10h2a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v2a2 2 0 002 2zm10 0h2a2 2 0 002-2V6a2 2 0 00-2-2h-2a2 2 0 00-2 2v2a2 2 0 002 2zM6 20h2a2 2 0 002-2v-2a2 2 0 00-2-2H6a2 2 0 00-2 2v2a2 2 0 002 2z" />
-                </svg>
-                Room {roomId}
-                {connectionStatus !== 'connected' && (
-                  <div className="ml-2 flex items-center text-yellow-600">
-                    <div className="animate-spin rounded-full h-4 w-4 border-b-2 border-yellow-600 mr-1"></div>
-                    Connecting...
-                  </div>
-                )}
-              </h3>
-              {isSpectator && (
-                <div className={`text-sm font-medium mt-1 ${theme.colors.text.accent} bg-blue-50 dark:bg-blue-900/30 px-3 py-1 rounded-full inline-block`}>
-                  <svg className="w-4 h-4 mr-1 inline" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} 
-                      d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} 
-                      d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z" />
-                  </svg>
-                  Spectating Mode
-                </div>
-              )}
-              {!isSpectator && playerColor && (
-                <div className={`text-sm font-medium mt-1 px-3 py-1 rounded-full inline-block transition-colors duration-300 ${playerColor === 'white'
-                  ? `${theme.colors.text.primary} ${theme.colors.bg.tertiary} border ${theme.colors.border.secondary}`
-                  : 'text-white bg-gray-800 border border-gray-600'
-                  }`}>
-                  Playing as {playerColor === 'white' ? (
-                    <>
-                      White
-                    </>
-                  ) : (
-                    <>
-                      Black
-                    </>
-                  )}
-                </div>
-              )}
-            </div>
-
-            {/* Players */}
-            <div className="space-y-3 mb-6">
-              <div className={`flex items-center justify-between p-3 rounded-lg transition-all duration-200 ${
-                gameState.currentPlayer === 'white' 
-                  ? `${theme.colors.text.accent} bg-blue-50 dark:bg-blue-900/30 border-2 border-blue-200 dark:border-blue-700 shadow-md` 
-                  : theme.colors.bg.tertiary
-              }`}>
-                <div className="flex items-center gap-2">
-                  <div className={`w-4 h-4 bg-white border-2 border-gray-400 rounded ${
-                    gameState.currentPlayer === 'white' ? 'animate-pulse shadow-lg' : ''
-                  }`}></div>
-                  <span className={`font-medium ${
-                    gameState.currentPlayer === 'white' ? theme.colors.text.accent : theme.colors.text.primary
-                  }`}>
-                    {gameState.players?.white?.username || 'Waiting for player...'}
-                  </span>
-                </div>
-                <div className={`font-mono ${
-                  timeLeft.white < 30000 ? 'text-red-600 animate-pulse' : theme.colors.text.secondary
-                }`}>
-                  {formatTime(timeLeft.white)}
-                </div>
-              </div>
-
-              <div className={`flex items-center justify-between p-3 rounded-lg transition-all duration-200 ${
-                gameState.currentPlayer === 'black' 
-                  ? `${theme.colors.text.accent} bg-blue-50 dark:bg-blue-900/30 border-2 border-blue-200 dark:border-blue-700 shadow-md` 
-                  : theme.colors.bg.tertiary
-              }`}>
-                <div className="flex items-center gap-2">
-                  <div className={`w-4 h-4 bg-gray-800 rounded ${
-                    gameState.currentPlayer === 'black' ? 'animate-pulse shadow-lg' : ''
-                  }`}></div>
-                  <span className={`font-medium ${
-                    gameState.currentPlayer === 'black' ? theme.colors.text.accent : theme.colors.text.primary
-                  }`}>
-                    {gameState.players?.black?.username || 'Waiting for player...'}
-                  </span>
-                </div>
-                <div className={`font-mono ${
-                  timeLeft.black < 30000 ? 'text-red-600 animate-pulse' : theme.colors.text.secondary
-                }`}>
-                  {formatTime(timeLeft.black)}
-                </div>
-              </div>
-            </div>
-
-            {/* Game Controls */}
-            <div className="space-y-2">
-              {gameStatus === 'waiting' && !isSpectator && !isReady && (
-                <button
-                  onClick={handlePlayerReady}
-                  className={`w-full ${theme.colors.button.success} text-white py-2 rounded-md transition-colors duration-200`}
-                >
-                  Ready to Play
-                </button>
-              )}
-
-              {gameStatus === 'waiting' && isReady && (
-                <div className={`text-center text-green-600 font-medium flex items-center justify-center`}>
-                  <svg className="w-4 h-4 mr-1" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} 
-                      d="M5 13l4 4L19 7" />
-                  </svg>
-                  Ready - Waiting for opponent
-                </div>
-              )}
-
-              {gameStatus === 'active' && !isSpectator && (
-                <button
-                  onClick={handleResign}
-                  className={`w-full ${theme.colors.button.danger} text-white py-2 rounded-md transition-colors duration-200`}
-                >
-                  Resign
-                </button>
-              )}
-
-              <button
-                onClick={handleLeaveGame}
-                className={`w-full ${theme.colors.button.secondary} text-white py-2 rounded-md transition-colors duration-200`}
-              >
-                Leave Game
-              </button>
-            </div>
-          </div>
-        </div>
-
-        {/* Center Panel - Main Game Area */}
-        <div className="order-1 lg:order-2 flex-1 flex flex-col justify-center items-center min-w-0 max-w-2xl">
-          {/* Game Header - Desktop */}
-          <div className="hidden lg:block text-center mb-3">
-            <h1 className={`text-3xl lg:text-4xl font-bold ${theme.colors.text.primary} mb-2 flex items-center justify-center`}>
-              <svg className={`w-8 h-8 mr-3 ${theme.colors.text.accent}`} fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} 
-                  d="M17 14v6m-3-3h6M6 10h2a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v2a2 2 0 002 2zm10 0h2a2 2 0 002-2V6a2 2 0 00-2-2h-2a2 2 0 00-2 2v2a2 2 0 002 2zM6 20h2a2 2 0 002-2v-2a2 2 0 00-2-2H6a2 2 0 00-2 2v2a2 2 0 002 2z" />
-              </svg>
-              Multiplayer Chess
-            </h1>
-            <div className={`text-lg ${theme.colors.text.accent} font-medium mb-2`}>
-              Room: {roomId}
-            </div>
-            <div className={`text-xl font-semibold ${theme.colors.text.secondary}`}>
-              {getGameStatusMessage()}
-            </div>
-          </div>
-
-          {/* Waiting for players message */}
-          {!bothPlayersReady && gameStatus === 'waiting' && (
-            <div className="text-center py-8 lg:py-16">
-              <svg className={`w-16 lg:w-24 h-16 lg:h-24 mx-auto mb-4 ${theme.colors.text.muted}`} fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} 
-                  d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
-              </svg>
-              <h2 className={`text-xl lg:text-2xl font-bold ${theme.colors.text.primary} mb-2`}>Waiting for Players</h2>
-              <p className={`${theme.colors.text.secondary} mb-4`}>
-                {(() => {
-                  const hasWhitePlayer = gameState?.players?.white?.userId || gameState?.players?.white?.guestId || gameState?.players?.white?.username;
-                  const hasBlackPlayer = gameState?.players?.black?.userId || gameState?.players?.black?.guestId || gameState?.players?.black?.username;
-                  const whiteReady = gameState?.players?.white?.isReady || false;
-                  const blackReady = gameState?.players?.black?.isReady || false;
-                  
-                  if (!hasWhitePlayer && !hasBlackPlayer) {
-                    return 'Waiting for players to join this room...';
-                  } else if (!hasBlackPlayer) {
-                    return 'Waiting for a second player to join...';
-                  } else if (!hasWhitePlayer) {
-                    return 'Waiting for a second player to join...';
-                  } else if (!whiteReady && !blackReady) {
-                    return 'Both players need to click "Ready to Play"';
-                  } else if (!blackReady) {
-                    return 'Waiting for Black player to be ready';
-                  } else if (!whiteReady) {
-                    return 'Waiting for White player to be ready';
-                  } else {
-                    return 'Starting game...';
-                  }
-                })()}
-              </p>
-            </div>
-          )}
-
-          {/* Chess Board - Only show when both players are ready or game is active */}
-          {(bothPlayersReady || gameStatus === 'active' || gameStatus === 'finished') && (
-            <div className="relative w-full mb-5 max-w-md lg:max-w-lg xl:max-w-xl mx-auto">
-              {/* Board Labels */}
-              <div className={`absolute -left-3 sm:-left-5 lg:-left-5 top-0 h-full flex flex-col justify-around ${theme.colors.text.secondary} font-semibold text-sm lg:text-base`}>
-                {(playerColor === 'black' ? [1, 2, 3, 4, 5, 6, 7, 8] : [8, 7, 6, 5, 4, 3, 2, 1]).map(num => (
-                  <div key={num} className="h-10 sm:h-12 md:h-14 lg:h-16 flex items-center">
-                    {num}
-                  </div>
-                ))}
-              </div>
-
-              <div className={`absolute -bottom-6 lg:-bottom-6 -left-1 w-full flex gap-0.5 ${theme.colors.text.secondary} font-semibold text-sm lg:text-base`}>
-                {(playerColor === 'black' ? ['h', 'g', 'f', 'e', 'd', 'c', 'b', 'a'] : ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h']).map(letter => (
-                  <div key={letter} className="w-14 sm:w-12 md:w-14 lg:w-16 text-center ">
-                    {letter}
-                  </div>
-                ))}
-              </div>
-
-              {/* Main Board */}
-              <div className={`border-2 md:border-10 border-gray-800 bg-gray-800 rounded-lg shadow-2xl transition-colors duration-300 overflow-hidden inline-block`}>
-                <div className="grid grid-cols-8 gap-0 leading-none" style={{ lineHeight: 0 }}>
-                  {Array.from({ length: 8 }, (_, rowIndex) =>
-                    Array.from({ length: 8 }, (_, colIndex) => {
-                      // Calculate the actual board coordinates based on player color
-                      const actualRow = playerColor === 'black' ? 7 - rowIndex : rowIndex;
-                      const actualCol = playerColor === 'black' ? 7 - colIndex : colIndex;
-                      const actualPiece = gameState.board?.[actualRow]?.[actualCol];
-
-                      // Calculate square color (alternating pattern)
-                      const isLight = (actualRow + actualCol) % 2 === 0;
-
-                      return (
-                        <Square
-                          key={`${rowIndex}-${colIndex}`}
-                          piece={actualPiece}
-                          isLight={isLight}
-                          isSelected={isSquareSelected(actualRow, actualCol)}
-                          isValidMove={isValidMoveSquare(actualRow, actualCol)}
-                          isCapture={isCaptureSquare(actualRow, actualCol)}
-                          isInCheck={isKingInCheck(actualRow, actualCol)}
-                          isLastMove={isLastMoveSquare(actualRow, actualCol)}
-                          onClick={() => handleSquareClick(actualRow, actualCol)}
-                          row={rowIndex}
-                          col={colIndex}
-                        />
-                      );
-                    })
-                  )}
-                </div>
-              </div>
-            </div>
-          )}
-        </div>
-
-        {/* Right Panel - Move History and Chat Box */}
-        <div className="order-3 lg:order-3 w-full my-auto lg:w-80 flex-shrink-0">
-          {/* Move History - Shows above chat */}
-          <MoveHistory 
-            moves={gameState?.moves || []}
-            currentPlayer={gameState?.currentPlayer}
-          />
-          
-          {/* Chat Box - Always visible on desktop, below board on mobile */}
-          <div className="lg:block">
-            <ChatBox
-              messages={messages}
-              onSendMessage={handleSendMessage}
-              disabled={gameStatus === 'finished'}
-              currentUsername={getCurrentUsername()}
-            />
-          </div>
-        </div>
-
-        {/* Promotion Modal */}
-        <PromotionModal
-          isOpen={promotionData !== null}
+      {showLobby && (
+        <RoomLobby
+          roomId={roomId}
+          gameState={gameState}
           playerColor={playerColor}
-          onSelect={handlePromotionSelect}
-          onCancel={handlePromotionCancel}
+          isReady={isReady}
+          isHost={isHost()}
+          connectionStatus={connectionStatus}
+          onPlayerReady={handlePlayerReady}
+          onKickPlayer={handleKickPlayer}
+          onCloseRoom={handleCloseRoom}
+          onLeaveGame={handleLeaveGame}
         />
-      </div>
+      )}
+
+      {showGame && (
+        <GameBoard
+          gameState={gameState}
+          playerColor={playerColor}
+          selectedSquare={selectedSquare}
+          possibleMoves={possibleMoves}
+          captureMoves={captureMoves}
+          isMyTurn={isMyTurn}
+          timeLeft={timeLeft}
+          capturedPieces={capturedPieces}
+          lastMove={lastMove}
+          invalidMovePiece={invalidMovePiece}
+          isInCheck={isInCheck}
+          promotionData={promotionData}
+          drawOffer={drawOffer}
+          showDrawOfferDialog={showDrawOfferDialog}
+          messages={messages}
+          currentUsername={getCurrentUsername()}
+          onSquareClick={handleSquareClick}
+          onPromotionSelect={handlePromotionSelect}
+          onPromotionCancel={handlePromotionCancel}
+          onOfferDraw={handleOfferDraw}
+          onRespondToDraw={handleRespondToDraw}
+          onResign={handleResign}
+          onSendMessage={handleSendMessage}
+        />
+      )}
+
+      {showResults && (
+        <Results
+          gameState={gameState}
+          playerColor={playerColor}
+          currentUsername={getCurrentUsername()}
+          onPlayAgain={() => {
+            // Navigate back to game lobby (you can implement this)
+            window.location.href = '/game-lobby';
+          }}
+          onLeaveGame={handleLeaveGame}
+        />
+      )}
     </div>
   );
 };

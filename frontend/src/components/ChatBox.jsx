@@ -43,7 +43,7 @@ const ChatBox = ({ messages, onSendMessage, disabled = false, currentUsername })
   };
 
   return (
-    <div className={`${theme.colors.card.background} rounded-lg shadow-lg h-64 lg:h-80 flex flex-col overflow-hidden transition-colors duration-300`}>
+    <div className={`${theme.colors.card.background} rounded-lg shadow-lg flex flex-col overflow-hidden transition-colors duration-300`} style={{ height: '280px' }}>
       {/* Chat Header */}
       <div className={`px-4 py-3 border-b ${theme.colors.border.primary} ${theme.colors.bg.tertiary} rounded-t-lg`}>
         <h3 className={`font-semibold ${theme.colors.text.primary} flex items-center`}>

@@ -110,7 +110,10 @@ router.post('/login', async (req, res) => {
 // Get current user profile
 router.get('/me', auth, async (req, res) => {
   try {
-    res.json({ user: req.user.getPublicProfile() });
+    const profile = req.user.getPublicProfile();
+    // Include email for user's own profile
+    profile.email = req.user.email;
+    res.json({ user: profile });
   } catch (error) {
     console.error('Get profile error:', error);
     res.status(500).json({ error: 'Server error fetching profile' });
@@ -156,10 +159,16 @@ router.put('/password', auth, async (req, res) => {
       return res.status(400).json({ error: 'New password must be at least 6 characters long' });
     }
 
-    const user = req.user;
+    // Fetch user with password field (auth middleware excludes it)
+    const user = await User.findById(req.user._id);
+
+    if (!user) {
+      return res.status(401).json({ error: 'User not found' });
+    }
 
     // Verify current password
     const isMatch = await user.comparePassword(currentPassword);
+    
     if (!isMatch) {
       return res.status(401).json({ error: 'Current password is incorrect' });
     }

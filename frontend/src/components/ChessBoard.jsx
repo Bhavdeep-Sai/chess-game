@@ -4,7 +4,6 @@ import GameInfo from './GameInfo';
 import MoveIndicatorLegend from './MoveIndicatorLegend';
 import CapturedPieces from './CapturedPieces';
 import { useChessGame } from '../hooks/useChessGame';
-import { useTheme } from '../hooks/useTheme';
 
 const ChessBoard = ({ onLeaveGame }) => {
   const {
@@ -25,24 +24,22 @@ const ChessBoard = ({ onLeaveGame }) => {
     getGameStatusMessage
   } = useChessGame();
 
-  const { colors } = useTheme();
-
   return (
-    <div className={`flex flex-col lg:flex-row items-start justify-center gap-6 lg:gap-10 p-4 sm:p-6 lg:p-10 ${colors.bg.primary} min-h-screen font-sans transition-colors duration-300`}>
+    <div className="flex flex-col lg:flex-row items-start justify-center gap-6 lg:gap-10 p-4 sm:p-6 lg:p-10 bg-gray-50 dark:bg-gray-900 min-h-screen transition-colors duration-200">
       {/* Game Header - Mobile */}
       <div className="lg:hidden w-full text-center mb-4">
-        <h1 className={`text-3xl sm:text-4xl font-bold ${colors.text.primary} mb-2 flex items-center justify-center gap-3`}>
-          <span className="text-2xl">🎯</span>
+        <h1 className="text-3xl sm:text-4xl font-bold text-gray-900 dark:text-white mb-2 flex items-center justify-center gap-3">
+          <span className="text-2xl">♟️</span>
           Practice Mode
         </h1>
-        <div className={`text-lg sm:text-xl font-semibold ${colors.text.secondary}`}>
+        <div className="text-lg sm:text-xl font-semibold text-gray-700 dark:text-gray-300">
           {getGameStatusMessage()}
         </div>
       </div>
 
       {/* Game Info & Captured Pieces Panel */}
       <div className="order-2 lg:order-1 space-y-4 lg:space-y-6 w-full max-w-sm">
-        <div className={`${colors.card.background} rounded-2xl shadow-xl p-4 sm:p-6 border ${colors.card.border} backdrop-blur-sm bg-opacity-95`}>
+        <div className="bg-white dark:bg-gray-800 rounded-xl shadow-lg p-4 sm:p-6 border border-gray-200 dark:border-gray-700">
           <GameInfo
             currentPlayer={currentPlayer}
             gameStatus={gameStatus}
@@ -56,26 +53,23 @@ const ChessBoard = ({ onLeaveGame }) => {
         {/* Enhanced Captured Pieces Display */}
         <CapturedPieces capturedPieces={capturedPieces} />
         
-        <div className="bg-white rounded-2xl shadow-xl p-4 border border-gray-100">
+        <div className="bg-white dark:bg-gray-800 rounded-xl shadow-lg p-4 border border-gray-200 dark:border-gray-700">
           <MoveIndicatorLegend />
         </div>
       </div>
 
-  {/* Main Game Area */}
-  <div className="order-1 lg:order-2 flex flex-col items-center w-full max-w-2xl">
+      {/* Main Game Area */}
+      <div className="order-1 lg:order-2 flex flex-col items-center w-full max-w-2xl">
         {/* Game Header - Desktop */}
         <div className="hidden lg:block text-center mb-6">
-          <h1 className="text-5xl font-bold text-gray-800 mb-3 flex items-center justify-center">
-            <svg className="w-12 h-12 mr-4 text-purple-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} 
-                d="M9.663 17h4.673M12 3v1m6.364 1.636l-.707.707M21 12h-1M4 12H3m3.343-5.657l-.707-.707m2.828 9.9a5 5 0 117.072 0l-.548.547A3.374 3.374 0 0014 18.469V19a2 2 0 11-4 0v-.531c0-.895-.356-1.754-.988-2.386l-.548-.547z" />
-            </svg>
+          <h1 className="text-5xl font-bold text-gray-900 dark:text-white mb-3 flex items-center justify-center gap-4">
+            <span className="text-4xl">♟️</span>
             Practice Mode
           </h1>
-          <div className="text-xl text-purple-600 mb-2 font-medium">
+          <div className="text-xl text-blue-600 dark:text-blue-400 mb-2 font-medium">
             Perfect your chess skills offline
           </div>
-          <div className="text-2xl font-semibold text-gray-700 mb-2">
+          <div className="text-2xl font-semibold text-gray-700 dark:text-gray-300 mb-2">
             {getGameStatusMessage()}
           </div>
           {(gameStatus.includes('checkmate') || gameStatus === 'check') && (
@@ -101,10 +95,10 @@ const ChessBoard = ({ onLeaveGame }) => {
           )}
         </div>
 
-  {/* Chess Board */}
-  <div className="relative flex flex-col items-center">
+        {/* Chess Board */}
+        <div className="relative flex flex-col items-center">
           {/* Board Labels */}
-          <div className="absolute -left-8 top-0 h-full flex flex-col justify-around text-gray-600 font-semibold">
+          <div className="absolute -left-8 top-0 h-full flex flex-col justify-around text-gray-600 dark:text-gray-400 font-semibold">
             {[8, 7, 6, 5, 4, 3, 2, 1].map(num => (
               <div key={num} className="h-16 flex items-center">
                 {num}
@@ -112,7 +106,7 @@ const ChessBoard = ({ onLeaveGame }) => {
             ))}
           </div>
           
-          <div className="absolute -bottom-8 left-0 w-full flex justify-around text-gray-600 font-semibold">
+          <div className="absolute -bottom-8 left-0 w-full flex justify-around text-gray-600 dark:text-gray-400 font-semibold">
             {['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'].map(letter => (
               <div key={letter} className="w-16 text-center">
                 {letter}
@@ -121,8 +115,8 @@ const ChessBoard = ({ onLeaveGame }) => {
           </div>
 
           {/* Main Board */}
-          <div className="border-8 border-gray-900 bg-gray-900 p-4 rounded-2xl shadow-2xl">
-            <div className="grid grid-cols-8 gap-0 bg-white p-2 rounded-xl">
+          <div className="border-4 border-gray-800 dark:border-gray-600 bg-gray-800 dark:bg-gray-700 p-3 rounded-xl shadow-2xl">
+            <div className="grid grid-cols-8 gap-0 bg-white dark:bg-gray-100 p-1 rounded-lg">
               {board.map((row, rowIndex) =>
                 row.map((piece, colIndex) => {
                   const isLight = (rowIndex + colIndex) % 2 === 0;
@@ -151,7 +145,7 @@ const ChessBoard = ({ onLeaveGame }) => {
           {onLeaveGame && (
             <button
               onClick={onLeaveGame}
-              className="px-6 py-3 bg-gray-600 text-white font-semibold rounded-lg hover:bg-gray-700 transition-colors duration-200 shadow-lg"
+              className="px-6 py-3 bg-gray-600 hover:bg-gray-700 text-white font-semibold rounded-lg transition-colors duration-200 shadow-lg"
             >
               ← Back to Lobby
             </button>
@@ -159,7 +153,7 @@ const ChessBoard = ({ onLeaveGame }) => {
           
           <button
             onClick={resetGame}
-            className="px-6 py-3 bg-blue-600 text-white font-semibold rounded-lg hover:bg-blue-700 transition-colors duration-200 shadow-lg"
+            className="px-6 py-3 bg-blue-600 hover:bg-blue-700 text-white font-semibold rounded-lg transition-colors duration-200 shadow-lg"
           >
             New Game
           </button>
@@ -167,29 +161,11 @@ const ChessBoard = ({ onLeaveGame }) => {
           {selectedSquare && (
             <button
               onClick={deselectSquare}
-              className="px-6 py-3 bg-gray-600 text-white font-semibold rounded-lg hover:bg-gray-700 transition-colors duration-200 shadow-lg"
+              className="px-6 py-3 bg-gray-600 hover:bg-gray-700 text-white font-semibold rounded-lg transition-colors duration-200 shadow-lg"
             >
               Deselect
             </button>
           )}
-        </div>
-
-        {/* Game Instructions */}
-        <div className="mt-8 max-w-xl w-full text-center">
-          <h3 className="text-lg font-semibold text-gray-700 mb-2">Practice Mode Instructions</h3>
-          <p className="text-gray-600 mb-2">
-            Click on a piece to select it, then click on a highlighted square to move.<br />
-            <span className="text-green-600 font-semibold">Green</span> highlights show valid moves.<br />
-            The game automatically detects <span className="font-semibold">check</span> and <span className="font-semibold">checkmate</span>.<br />
-            Captured pieces are shown for both players.
-          </p>
-          <div className="text-sm text-purple-600 bg-purple-50 p-3 rounded-lg flex items-center justify-center">
-            <svg className="w-5 h-5 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} 
-                d="M9.663 17h4.673M12 3v1m6.364 1.636l-.707.707M21 12h-1M4 12H3m3.343-5.657l-.707-.707m2.828 9.9a5 5 0 117.072 0l-.548.547A3.374 3.374 0 0014 18.469V19a2 2 0 11-4 0v-.531c0-.895-.356-1.754-.988-2.386l-.548-.547z" />
-            </svg>
-            This is offline practice mode - perfect for learning chess rules and practicing strategies!
-          </div>
         </div>
       </div>
 

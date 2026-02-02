@@ -57,7 +57,7 @@ const MoveHistory = ({ moves = [], currentPlayer }) => {
       </div>
 
       {/* Move History Content */}
-      <div className={`max-h-40 overflow-y-auto p-3 ${theme.colors.bg.primary}`}>
+      <div className={`h-48 overflow-y-auto p-3 ${theme.colors.bg.primary}`}>
         {moves.length === 0 ? (
           <div className={`text-center ${theme.colors.text.muted} text-sm py-8`}>
             <svg className={`w-12 h-12 mx-auto mb-2 ${theme.colors.text.muted}`} fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -85,7 +85,10 @@ const MoveHistory = ({ moves = [], currentPlayer }) => {
                 <div className="flex-1 flex items-center gap-1">
                   {pair.white ? (
                     <>
-                      <span className="text-lg">{getPieceSymbol(pair.white.piece)}</span>
+                      {/* Don't show piece symbol for castling moves */}
+                      {!(pair.white.notation?.startsWith('O-O')) && (
+                        <span className="text-lg">{getPieceSymbol(pair.white.piece)}</span>
+                      )}
                       <span className={`font-mono text-sm ${theme.colors.text.primary}`}>
                         {pair.white.notation || `${getSquareName(pair.white.from.row, pair.white.from.col)}-${getSquareName(pair.white.to.row, pair.white.to.col)}`}
                       </span>
@@ -106,7 +109,10 @@ const MoveHistory = ({ moves = [], currentPlayer }) => {
                 <div className="flex-1 flex items-center gap-1">
                   {pair.black ? (
                     <>
-                      <span className="text-lg">{getPieceSymbol(pair.black.piece)}</span>
+                      {/* Don't show piece symbol for castling moves */}
+                      {!(pair.black.notation?.startsWith('O-O')) && (
+                        <span className="text-lg">{getPieceSymbol(pair.black.piece)}</span>
+                      )}
                       <span className={`font-mono text-sm ${theme.colors.text.primary}`}>
                         {pair.black.notation || `${getSquareName(pair.black.from.row, pair.black.from.col)}-${getSquareName(pair.black.to.row, pair.black.to.col)}`}
                       </span>

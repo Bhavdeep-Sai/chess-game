@@ -123,13 +123,13 @@ const GameInfo = ({
   };
 
   return (
-    <div className="bg-white rounded-lg shadow-lg p-6 w-80 card-hover fade-in">
+    <div className="bg-white dark:bg-gray-800 rounded-lg shadow-lg p-6 w-80 transition-all duration-200 border border-gray-200 dark:border-gray-700">
       {/* Game Status */}
       <div className="text-center mb-6">
         <div className={`text-2xl font-bold ${getStatusColor()} mb-2`}>
           {getStatusIcon()} Game Status
         </div>
-        <div className="text-lg text-gray-700">
+        <div className="text-lg text-gray-700 dark:text-gray-300">
           {gameStatus.includes('checkmate') 
             ? `${gameStatus.includes('white') ? 'White' : 'Black'} Wins!`
             : gameStatus === 'check'
@@ -141,20 +141,20 @@ const GameInfo = ({
 
       {/* Player Turn Indicator */}
       <div className="flex items-center justify-center mb-6">
-        <div className={`w-4 h-4 rounded-full mr-2 transition-all duration-300 ${
+        <div className={`w-4 h-4 rounded-full mr-2 transition-all duration-200 ${
           currentPlayer === 'white' ? 'bg-gray-200 border-2 border-gray-400 shadow-lg animate-pulse' : 'bg-gray-800'
         }`}></div>
-        <span className="font-medium text-gray-700">
+        <span className="font-medium text-gray-700 dark:text-gray-300">
           {currentPlayer === 'white' ? 'White' : 'Black'} Turn
         </span>
-        <div className={`w-4 h-4 rounded-full ml-2 transition-all duration-300 ${
-          currentPlayer === 'black' ? 'bg-gray-800 shadow-lg animate-pulse' : 'bg-gray-200 border-2 border-gray-400'
+        <div className={`w-4 h-4 rounded-full ml-2 transition-all duration-200 ${
+          currentPlayer === 'black' ? 'bg-gray-800 border-2 border-gray-600 shadow-lg animate-pulse' : 'bg-gray-200'
         }`}></div>
       </div>
 
       {/* Captured Pieces */}
       <div className="mb-6">
-        <h3 className="font-semibold text-gray-700 mb-3">Captured Pieces</h3>
+        <h3 className="font-semibold text-gray-700 dark:text-gray-300 mb-3">Captured Pieces</h3>
         
         {/* White Captured */}
         <div className="mb-3">
@@ -257,9 +257,9 @@ const GameInfo = ({
       </div>
 
       {/* Game Rules Quick Reference */}
-      <div className="mt-6 pt-4 border-t border-gray-200">
-        <h4 className="font-semibold text-gray-700 mb-2">Quick Guide</h4>
-        <div className="text-xs text-gray-600 space-y-1">
+      <div className="mt-6 pt-4 border-t border-gray-200 dark:border-gray-600">
+        <h4 className="font-semibold text-gray-700 dark:text-gray-300 mb-2">Quick Guide</h4>
+        <div className="text-xs text-gray-600 dark:text-gray-400 space-y-1">
           <div className="flex items-center">
             <div className="w-3 h-3 bg-blue-300 border-2 border-blue-500 rounded mr-2"></div>
             <span>Selected piece</span>

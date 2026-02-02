@@ -3,19 +3,40 @@ import React, { createContext, useState, useEffect } from 'react';
 const ThemeContext = createContext();
 
 const ThemeProvider = ({ children }) => {
-  const [isDark, setIsDark] = useState(() => {
-    // Check for saved theme preference or default to light
-    const savedTheme = localStorage.getItem('chess-theme');
-    if (savedTheme) {
-      return savedTheme === 'dark';
-    }
-    // Check system preference
-    return window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+  // Theme modes: 'light', 'dark', 'auto'
+  const [themeMode, setThemeMode] = useState(() => {
+    const savedTheme = localStorage.getItem('chess-theme-mode');
+    return savedTheme || 'auto';
   });
+
+  const [isDark, setIsDark] = useState(false);
+
+  // Listen for system theme changes
+  useEffect(() => {
+    const mediaQuery = window.matchMedia('(prefers-color-scheme: dark)');
+    
+    const updateSystemTheme = () => {
+      if (themeMode === 'auto') {
+        setIsDark(mediaQuery.matches);
+      }
+    };
+
+    // Set initial theme
+    if (themeMode === 'auto' || themeMode === 'system') {
+      setIsDark(mediaQuery.matches);
+    } else {
+      setIsDark(themeMode === 'dark');
+    }
+
+    // Listen for changes
+    mediaQuery.addEventListener('change', updateSystemTheme);
+    
+    return () => mediaQuery.removeEventListener('change', updateSystemTheme);
+  }, [themeMode]);
 
   useEffect(() => {
     // Save theme preference
-    localStorage.setItem('chess-theme', isDark ? 'dark' : 'light');
+    localStorage.setItem('chess-theme-mode', themeMode);
     
     // Update document class for Tailwind dark mode
     if (isDark) {
@@ -23,15 +44,20 @@ const ThemeProvider = ({ children }) => {
     } else {
       document.documentElement.classList.remove('dark');
     }
-  }, [isDark]);
+  }, [themeMode, isDark]);
 
   const toggleTheme = () => {
-    setIsDark(!isDark);
+    const modes = ['light', 'dark', 'auto'];
+    const currentIndex = modes.indexOf(themeMode);
+    const nextIndex = (currentIndex + 1) % modes.length;
+    setThemeMode(modes[nextIndex]);
   };
 
   const theme = {
     isDark,
+    themeMode,
     toggleTheme,
+    setTheme: (mode) => setThemeMode(mode),
     colors: {
       // Background colors
       bg: {
@@ -49,7 +75,7 @@ const ThemeProvider = ({ children }) => {
       },
       // Border colors
       border: {
-        primary: isDark ? 'border-gray-600' : 'border-gray-200',
+        primary: isDark ? 'border-gray-600' : 'border-gray-300',
         secondary: isDark ? 'border-gray-700' : 'border-gray-300',
       },
       // Button colors

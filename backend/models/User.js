@@ -107,4 +107,8 @@ userSchema.virtual('winRate').get(function() {
   return Math.round((this.stats.gamesWon / this.stats.gamesPlayed) * 100);
 });
 
+// Indexes for performance
+userSchema.index({ isOnline: 1 });
+userSchema.index({ 'stats.rating': -1 });
+
 module.exports = mongoose.model('User', userSchema);
